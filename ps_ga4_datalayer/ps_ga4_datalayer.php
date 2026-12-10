@@ -71,6 +71,14 @@ class Ps_ga4_datalayer extends Module
     public const CONFIG_TRACK_USER_ID = 'PS_GTM_TRACK_USER_ID';
     public const CONFIG_USER_PROVIDED_DATA = 'PS_GTM_USER_PROVIDED_DATA';
 
+    /*
+     * Comma-separated technical names of payment modules (e.g. "customquote")
+     * whose orders are enquiries, not sales. The confirmation page of such an
+     * order sends `generate_lead` instead of `purchase`, so quote requests
+     * never count as revenue or as a Google Ads purchase conversion.
+     */
+    public const CONFIG_LEAD_PAYMENT_MODULES = 'PS_GTM_LEAD_PAYMENT_MODULES';
+
     private const CONFIG_KEYS = [
         self::CONFIG_HEAD_SNIPPET,
         self::CONFIG_BODY_SNIPPET,
@@ -81,6 +89,7 @@ class Ps_ga4_datalayer extends Module
         self::CONFIG_MP_API_SECRET,
         self::CONFIG_TRACK_USER_ID,
         self::CONFIG_USER_PROVIDED_DATA,
+        self::CONFIG_LEAD_PAYMENT_MODULES,
     ];
 
     private const HOOKS = [
@@ -121,7 +130,7 @@ class Ps_ga4_datalayer extends Module
     {
         $this->name = 'ps_ga4_datalayer';
         $this->tab = 'analytics_stats';
-        $this->version = '1.2.0';
+        $this->version = '1.3.0';
         $this->author = 'ladismrkolj';
         $this->need_instance = 0;
         $this->bootstrap = true;
@@ -178,7 +187,8 @@ class Ps_ga4_datalayer extends Module
             && Configuration::updateValue(self::CONFIG_MP_MEASUREMENT_ID, '')
             && Configuration::updateValue(self::CONFIG_MP_API_SECRET, '', true)
             && Configuration::updateValue(self::CONFIG_TRACK_USER_ID, 1)
-            && Configuration::updateValue(self::CONFIG_USER_PROVIDED_DATA, 0);
+            && Configuration::updateValue(self::CONFIG_USER_PROVIDED_DATA, 0)
+            && Configuration::updateValue(self::CONFIG_LEAD_PAYMENT_MODULES, '');
     }
 
     /**
@@ -230,6 +240,7 @@ class Ps_ga4_datalayer extends Module
         $bodySnippet = (string) Tools::getValue(self::CONFIG_BODY_SNIPPET);
         $mpMeasurementId = trim((string) Tools::getValue(self::CONFIG_MP_MEASUREMENT_ID));
         $mpApiSecret = trim((string) Tools::getValue(self::CONFIG_MP_API_SECRET));
+        $leadModules = trim((string) Tools::getValue(self::CONFIG_LEAD_PAYMENT_MODULES));
 
         $ok = $this->updateRawHtmlValue(self::CONFIG_HEAD_SNIPPET, $headSnippet)
             && $this->updateRawHtmlValue(self::CONFIG_BODY_SNIPPET, $bodySnippet)
@@ -239,7 +250,8 @@ class Ps_ga4_datalayer extends Module
             && Configuration::updateValue(self::CONFIG_MP_MEASUREMENT_ID, $mpMeasurementId)
             && Configuration::updateValue(self::CONFIG_MP_API_SECRET, $mpApiSecret)
             && Configuration::updateValue(self::CONFIG_TRACK_USER_ID, (int) Tools::getValue(self::CONFIG_TRACK_USER_ID))
-            && Configuration::updateValue(self::CONFIG_USER_PROVIDED_DATA, (int) Tools::getValue(self::CONFIG_USER_PROVIDED_DATA));
+            && Configuration::updateValue(self::CONFIG_USER_PROVIDED_DATA, (int) Tools::getValue(self::CONFIG_USER_PROVIDED_DATA))
+            && Configuration::updateValue(self::CONFIG_LEAD_PAYMENT_MODULES, $leadModules);
 
         return $ok
             ? $this->displayConfirmation($this->l('Settings updated successfully.'))
@@ -353,6 +365,13 @@ class Ps_ga4_datalayer extends Module
                             ['id' => 'engage_off', 'value' => 0, 'label' => $this->l('Disabled')],
                         ],
                     ],
+                    [
+                        'type' => 'text',
+                        'label' => $this->l('Enquiry payment modules'),
+                        'name' => self::CONFIG_LEAD_PAYMENT_MODULES,
+                        'desc' => $this->l('Comma-separated technical names of payment modules whose orders are quote requests or enquiries, not sales (e.g. customquote). Their confirmation page sends generate_lead instead of purchase, so they never count as revenue. Leave empty if every order is a real sale.'),
+                        'class' => 'fixed-width-xxl',
+                    ],
                 ],
                 'submit' => [
                     'title' => $this->l('Save'),
@@ -456,6 +475,7 @@ class Ps_ga4_datalayer extends Module
             self::CONFIG_MP_API_SECRET => (string) Configuration::get(self::CONFIG_MP_API_SECRET),
             self::CONFIG_TRACK_USER_ID => $this->configBool(self::CONFIG_TRACK_USER_ID),
             self::CONFIG_USER_PROVIDED_DATA => $this->configBool(self::CONFIG_USER_PROVIDED_DATA),
+            self::CONFIG_LEAD_PAYMENT_MODULES => (string) Configuration::get(self::CONFIG_LEAD_PAYMENT_MODULES),
         ];
     }
 
@@ -871,14 +891,31 @@ class Ps_ga4_datalayer extends Module
         $this->context->cookie->{$cookieKey} = 1;
         $this->context->cookie->write();
 
-        $this->persistClientIdForOrder((int) $order->id);
+        $isLead = $this->isLeadOrder($order);
+        if (!$isLead) {
+            // Only real sales are linked to a GA client id for later refunds.
+            $this->persistClientIdForOrder((int) $order->id);
+        }
 
         $this->context->smarty->assign('ga4_purchase_json', $this->jsonForScript([
-            'event' => 'purchase',
+            'event' => $isLead ? 'generate_lead' : 'purchase',
             'ecommerce' => $payload,
         ]));
 
         return $this->fetch('module:' . $this->name . '/views/templates/hook/purchase.tpl');
+    }
+
+    /** True when the order was placed with one of the "enquiry payment modules". */
+    private function isLeadOrder(Order $order): bool
+    {
+        $configured = strtolower((string) Configuration::get(self::CONFIG_LEAD_PAYMENT_MODULES));
+        if ($configured === '') {
+            return false;
+        }
+
+        $leadModules = array_filter(array_map('trim', explode(',', $configured)));
+
+        return in_array(strtolower(trim((string) ($order->module ?? ''))), $leadModules, true);
     }
 
     /* ==================================================================

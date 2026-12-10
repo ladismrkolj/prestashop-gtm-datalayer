@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.0
+
+- **Quote requests no longer count as purchases.** New setting **Enquiry
+  payment modules** (Back Office → module configuration): a comma-separated
+  list of payment module technical names (for example `customquote`). When
+  an order paid with one of them reaches the confirmation page, the module
+  pushes `generate_lead` (same `ecommerce` payload: `transaction_id`,
+  `value`, `currency`, `items`) instead of `purchase`. Shops where quote
+  requests create real orders no longer report unpaid enquiries as revenue
+  or as a Google Ads / GA4 purchase conversion. Leads are also not linked
+  to a GA client id for refunds. Empty by default: behaviour is unchanged
+  until you fill it in. In GTM, add `generate_lead` to your GA4 event
+  trigger (or create a lead conversion for it).
+
 ## 1.2.0
 
 Verified end-to-end in a real PrestaShop 9.2 store (Hummingbird and
