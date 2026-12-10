@@ -144,6 +144,7 @@ class Order extends ObjectModelStub {
     public static function getByReference($reference) { return []; }
     public $total_paid_tax_incl = 24.0; public $total_paid_tax_excl = 20.0; public $total_shipping_tax_incl = 4.0;
     public array $rows = [];
+    public $module = 'ps_wirepayment';
     public function __construct($id = null) { $this->id = (int) $id; }
     public function getProducts($p = false, $sp = false, $sq = false, $full = true) { return $this->rows; }
 }
@@ -278,6 +279,41 @@ $order->rows = [['product_id' => 5, 'product_name' => 'P', 'unit_price_tax_incl'
 $m = new Ps_ga4_datalayer();
 $run('displayOrderConfirmation', fn () => $m->hookDisplayOrderConfirmation(['order' => $order]));
 $run('displayOrderConfirmation (repeat = dedup)', fn () => $m->hookDisplayOrderConfirmation(['order' => $order]));
+
+// Orders paid with an "enquiry payment module" (quote requests) send generate_lead, never purchase.
+Configuration::$store['PS_GTM_LEAD_PAYMENT_MODULES'] = ' CustomQuote , other_module ';
+$orderEvent = function (Order $o) use ($m, $ctx, $run): ?string {
+    $ctx->smarty = new StubSmarty();
+    $run('displayOrderConfirmation (order ' . $o->id . ', module ' . $o->module . ')', fn () => $m->hookDisplayOrderConfirmation(['order' => $o]));
+    $json = json_decode((string) $ctx->smarty->getTemplateVars('ga4_purchase_json'), true);
+
+    return is_array($json) ? ($json['event'] ?? null) : null;
+};
+$quoteOrder = new Order(12);
+$quoteOrder->module = 'customquote';
+$quoteOrder->rows = $order->rows;
+$saleOrder = new Order(13);
+$saleOrder->rows = $order->rows;
+foreach ([[$quoteOrder, 'generate_lead'], [$saleOrder, 'purchase']] as [$o, $expected]) {
+    $got = $orderEvent($o);
+    if ($got === $expected) {
+        printf("  %-52s OK\n", "order paid with {$o->module} sends $expected");
+    } else {
+        $failures[] = "order paid with {$o->module} sent " . var_export($got, true) . ", expected $expected";
+        printf("  %-52s FAIL\n", "order paid with {$o->module} sends $expected");
+    }
+}
+Configuration::$store['PS_GTM_LEAD_PAYMENT_MODULES'] = '';
+$emptyListOrder = new Order(14);
+$emptyListOrder->module = 'customquote';
+$emptyListOrder->rows = $order->rows;
+$got = $orderEvent($emptyListOrder);
+if ($got === 'purchase') {
+    printf("  %-52s OK\n", 'empty enquiry list keeps purchase for every module');
+} else {
+    $failures[] = 'empty enquiry list sent ' . var_export($got, true) . ', expected purchase';
+    printf("  %-52s FAIL\n", 'empty enquiry list keeps purchase for every module');
+}
 $run('actionOrderSlipAdd', fn () => $m->hookActionOrderSlipAdd(['order' => $order, 'qtyList' => [77 => 1], 'productList' => [77 => ['quantity' => 1]]]));
 $run('actionAuthentication', fn () => $m->hookActionAuthentication([]));
 $run('actionCustomerAccountAdd', fn () => $m->hookActionCustomerAccountAdd([]));

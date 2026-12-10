@@ -44,6 +44,7 @@ Manager → Configure**:
 | **Body snippet** | Paste Google's raw `<noscript>...</noscript>` GTM snippet for right after `<body>`. |
 | **Track promotions** | Enables `view_promotion` / `select_promotion`. |
 | **Track engagement** | Enables `search`, `login`, `sign_up`, `share`. |
+| **Enquiry payment modules** | Comma-separated technical names of payment modules whose orders are quote requests, not sales (e.g. `customquote`). Their confirmation page sends `generate_lead` instead of `purchase`. Empty by default. |
 | **Send User-ID** | Pushes `user_id` + `user_properties` for logged-in customers (cross-device stitching). On by default. |
 | **Send user-provided data (hashed)** | SHA-256 hashed email/phone/name for enhanced conversions. **Off** by default - see the privacy note. |
 | **GA4 Measurement ID / API secret** *(optional)* | Needed for the `refund` event - see below. |
@@ -70,7 +71,7 @@ exactly as pasted either way.
 | 7 | `begin_checkout` | Entering checkout, once per cart content (not on every checkout step) |
 | 8 | `add_shipping_info` | Delivery step submitted |
 | 9 | `add_payment_info` | Payment option selected |
-| 10 | `purchase` | `hookDisplayOrderConfirmation`, deduplicated per order; orders split by carrier are one purchase |
+| 10 | `purchase` | `hookDisplayOrderConfirmation`, deduplicated per order; orders split by carrier are one purchase. Orders paid with an **Enquiry payment module** send `generate_lead` (same payload) instead |
 | 11 | `view_promotion` | Image-slider slide, or any element with `data-ga4-promotion-id`, enters the viewport |
 | 12 | `select_promotion` | Click on that same slide/element |
 
