@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.4.0
+
+- **`item_id` now equals the Google Merchant Center item id** used by the
+  ps-google-merchant module 1.0.6+: the product reference; for a variant its own
+  reference, or `<product reference>-<id_product_attribute>` when that
+  reference is empty, shared by several variants or equal to a product
+  reference. Product pages and listings report a product with variants as its
+  default variant, so `view_item` / `view_item_list` / `purchase` use the same
+  id as the feed, which dynamic remarketing and Merchant Center reports need.
+  Item reports for variant products split once at upgrade (old
+  `view_item` ids were the product reference).
+  The client-side cart events still use the variant reference reported by the
+  cart (identical except for the rare ambiguous references above).
+
 ## 1.3.0
 
 - **Quote requests no longer count as purchases.** New setting **Enquiry

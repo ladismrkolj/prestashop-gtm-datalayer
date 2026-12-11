@@ -111,7 +111,7 @@ final class GA4DataLayerFormatter
         }
 
         $item = [
-            'item_id' => $this->productIdentifier($product),
+            'item_id' => $this->itemId($idProduct, $idProductAttribute),
             'item_name' => $this->clean($this->productName($product)),
             'affiliation' => Tools::substr($this->clean((string) (isset($this->context->shop->name) ? $this->context->shop->name : '')), 0, 255) ?: null,
             'currency' => $this->currencyIsoCode(),
@@ -162,7 +162,7 @@ final class GA4DataLayerFormatter
         $brand = $this->clean((string) $this->pick($row, ['manufacturer_name'], ''));
 
         $item = [
-            'item_id' => (string) ($this->pick($row, ['reference'], '') ?: $idProduct),
+            'item_id' => $this->itemId($idProduct, (int) $this->pick($row, ['id_product_attribute', 'product_attribute_id'], 0)),
             'item_name' => $this->clean((string) $this->pick($row, ['name'], '')),
             'currency' => $this->currencyIsoCode(),
             'item_brand' => $brand !== '' ? $brand : $this->brandName($idManufacturer),
@@ -357,7 +357,7 @@ final class GA4DataLayerFormatter
         }
 
         $item = [
-            'item_id' => (string) ($this->pick($row, ['product_reference'], '') ?: $idProduct),
+            'item_id' => $this->itemId($idProduct, $idProductAttribute),
             'item_name' => $this->clean($name !== '' ? $name : (string) $this->pick($row, ['product_name'], '')),
             'currency' => $this->currencyIsoCode(),
             'price' => $this->toFloat($this->pick($row, ['unit_price_tax_incl', 'total_price_tax_incl'], 0)),
@@ -577,11 +577,52 @@ final class GA4DataLayerFormatter
         }
     }
 
-    private function productIdentifier(Product $product): string
+    /**
+     * The id Merchant Center uses for the same offer (ps-google-merchant, GmcFeedManager\Service\OfferId):
+     * product reference; for a variant its own reference, or "<product reference>-<id_product_attribute>"
+     * when that reference is empty, shared by several variants or equal to a product reference. A product with
+     * variants and no chosen one (listings, product page) is reported as its default variant.
+     */
+    private function itemId(int $idProduct, int $idProductAttribute = 0): string
     {
-        $reference = (string) ($product->reference ?? '');
+        if ($idProductAttribute <= 0) {
+            $idProductAttribute = (int) Product::getDefaultAttribute($idProduct);
+        }
+        $p = _DB_PREFIX_;
+        $db = Db::getInstance();
+        $productReference = trim((string) ($this->referenceCache['p'][$idProduct] ??= (string) $db->getValue("SELECT reference FROM `{$p}product` WHERE id_product = " . $idProduct)));
+        $base = $productReference !== '' ? $productReference : (string) $idProduct;
+        if ($idProductAttribute <= 0) {
+            return $base;
+        }
+        $variantReference = trim((string) ($this->referenceCache['a'][$idProductAttribute] ??= (string) $db->getValue("SELECT reference FROM `{$p}product_attribute` WHERE id_product_attribute = " . $idProductAttribute)));
+        if ($variantReference === '' || isset($this->ambiguousVariantReferences()[$variantReference])) {
+            return $base . '-' . $idProductAttribute;
+        }
 
-        return $reference !== '' ? $reference : (string) $product->id;
+        return $variantReference;
+    }
+
+    /** @var array{p?: array<int, string>, a?: array<int, string>} */
+    private array $referenceCache = [];
+
+    /** @return array<string, true> */
+    private function ambiguousVariantReferences(): array
+    {
+        static $cache = null;
+        if ($cache === null) {
+            $cache = [];
+            $p = _DB_PREFIX_;
+            $rows = Db::getInstance()->executeS(
+                "SELECT reference FROM `{$p}product_attribute` WHERE reference <> '' GROUP BY reference HAVING COUNT(*) > 1
+                 UNION SELECT pa.reference FROM `{$p}product_attribute` pa JOIN `{$p}product` pr ON pr.reference = pa.reference WHERE pa.reference <> ''"
+            ) ?: [];
+            foreach ($rows as $row) {
+                $cache[(string) $row['reference']] = true;
+            }
+        }
+
+        return $cache;
     }
 
     private function productName(Product $product): string
